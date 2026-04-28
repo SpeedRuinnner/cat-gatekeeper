@@ -2,6 +2,9 @@ import json
 import time
 import threading
 import tkinter as tk
+import os
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+config_path = os.path.join(BASE_DIR, "config.json")
 from typing import Dict, Any
 
 # NOTE: In a production cross-platform app, you will need OS-specific modules 
@@ -11,39 +14,45 @@ import psutil
 import pygetwindow as gw
 
 class CatOverlay:
-    """
-    Handles the UI overlay (The Cat) that blocks the screen.
-    """
     def __init__(self, rest_time_minutes: int):
         self.rest_time_seconds = rest_time_minutes * 60
         self.root = tk.Tk()
         
-        # Setup full-screen, borderless, always-on-top window
+        # 1. Полноэкранный режим
         self.root.attributes("-fullscreen", True)
         self.root.attributes("-topmost", True)
         self.root.overrideredirect(True)
         
-        # Make background transparent (Windows specific, adjust for macOS if needed)
-        self.root.attributes("-transparentcolor", "black")
+        # КРИТИЧЕСКИЙ МОМЕНТ: Удаляем или закомментируем прозрачность!
+        # Если эта строка есть, клики будут проходить сквозь черные области:
+        # self.root.attributes("-transparentcolor", "black") 
+        
+        # 2. Устанавливаем сплошной черный фон
         self.root.configure(bg="black")
         
-        # Load the cat image/gif (Requires a valid path to an image file)
-        # For simplicity, using a label with text if image is not found
-        try:
-            # self.cat_image = tk.PhotoImage(file="assets/cat_sleeping.gif")
-            # label = tk.Label(self.root, image=self.cat_image, bg="black")
-            label = tk.Label(self.root, text="🐈 MEOW! TIME TO REST!", font=("Arial", 50, "bold"), fg="orange", bg="black")
-        except tk.TclError:
-            label = tk.Label(self.root, text="🐈 MEOW! TIME TO REST!", font=("Arial", 50, "bold"), fg="orange", bg="black")
-            
-        label.pack(expand=True)
+        # 3. Блокируем стандартные способы закрытия
+        self.root.protocol("WM_DELETE_WINDOW", lambda: None)
         
+        # 4. Обработка текста
+        label = tk.Label(
+            self.root, 
+            text="🐈 MEOW!\nПОРА ОТДОХНУТЬ", 
+            font=("Arial", 50, "bold"), 
+            fg="orange", 
+            bg="black"
+        )
+        label.pack(expand=True)
+
+        # Добавим принудительный фокус на окно
+        self.root.focus_force()
+
     def start_blocking(self):
-        """Starts the blocking overlay and closes it after the rest time ends."""
-        # Close the window after the rest time is over
+        # 5. Захват всех событий (мышь и клавиатура) внутри приложения
+        self.root.grab_set() 
+        
+        # Закрытие через время
         self.root.after(self.rest_time_seconds * 1000, self.root.destroy)
         self.root.mainloop()
-
 
 class CatGatekeeperCore:
     """
@@ -65,21 +74,26 @@ class CatGatekeeperCore:
             return {"global_rest_time_minutes": 5, "apps": []}
 
     def get_active_process_name(self) -> str:
-        """
-        Retrieves the name of the currently active window's process.
-        TODO: Implement precise OS-specific tracking (macOS AppKit / Windows pywin32).
-        """
         try:
             active_window = gw.getActiveWindow()
             if active_window is not None:
-                # Placeholder: In reality, you need process ID from window handle to get .exe name
-                # Currently returning window title just for PoC demonstration purposes
-                title = active_window.title.lower()
-                if "chrome" in title:
-                    return "chrome.exe"
-                elif "code" in title or "visual studio" in title:
-                    return "Code.exe"
+                # Получаем идентификатор процесса (PID) этого окна
+                # В Windows pygetwindow хранит его в атрибуте _hWnd (через win32process)
+                import win32process
+                
+                # Получаем PID процесса, которому принадлежит окно
+                _, pid = win32process.GetWindowThreadProcessId(active_window._hWnd)
+                
+                # С помощью psutil узнаем реальное имя исполняемого файла
+                process = psutil.Process(pid)
+                process_name = process.name() # Вернет что-то вроде 'Telegram.exe'
+                
+                # Печатаем для проверки в консоль
+                print(f"DEBUG: Активный EXE: {process_name}")
+                
+                return process_name
         except Exception as e:
+            # print(f"Ошибка: {e}")
             pass
         return "unknown"
 
@@ -118,6 +132,7 @@ class CatGatekeeperCore:
         }
 
         while True:
+            
             time.sleep(1) # Check every second
             
             if self.is_resting:
@@ -127,7 +142,10 @@ class CatGatekeeperCore:
                 continue
 
             active_process = self.get_active_process_name()
+           
+            print(f"[ВНИМАНИЕ] Обнаружено приложение под контролем: {active_process}")
             
+                    
             if active_process in limits:
                 # Initialize tracking for the process if not exists
                 if active_process not in self.app_usage:
